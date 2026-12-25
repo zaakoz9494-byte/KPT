@@ -49,3 +49,32 @@ body.signed-out{background:var(--brand)}
 .signed-out #login{display:grid}
 .signed-out nav,.signed-out main{display:none}
 @media(max-width:800px){body:not(.signed-out){display:block}nav{width:auto;flex-direction:row;flex-wrap:wrap;padding:14px}nav strong{width:100%;padding:0 12px 6px}nav button{margin:0}.split{grid-template-columns:1fr}}
+
+/* Dashboard design */
+nav a{display:flex;align-items:center;gap:12px}
+nav svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2}
+.actions button[data-new="income"]{background:#12805c;border-color:#12805c;color:#fff}
+.actions button[data-new="expense"]{background:#c0392b;border-color:#c0392b;color:#fff}
+.actions button[data-new="transfer"]{background:#1f5fd1;border-color:#1f5fd1;color:#fff}
+.worth{background:#00695c;color:#fff;border-radius:18px;padding:24px;min-width:0}
+.worth.INR{background:#96430a}
+.worth h2{margin:0;font-size:1rem}
+.worth p{margin:4px 0 16px;font-size:clamp(1.8rem,3.5vw,2.5rem);font-weight:700;overflow-wrap:anywhere}
+.worth div{display:flex;flex-wrap:wrap;gap:12px 40px}
+.worth b{display:block;font-size:1.2rem}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;min-width:0}
+.panel h2{margin:0 0 6px}
+.recent{margin-top:20px}
+.recent p{display:flex;justify-content:space-between;gap:12px;margin:0;padding:10px 0;border-bottom:1px solid var(--line)}
+.recent small{display:block;color:var(--muted)}
+.chart{display:flex;margin-top:12px;text-align:center}
+.chart>div{flex:1}
+.chart>div>div{height:140px;display:flex;align-items:flex-end;justify-content:center;gap:4px;margin-bottom:6px}
+.chart i{width:14px;max-width:40%}
+i.in{background:#12805c}
+i.out{background:#c0392b}
+span.in,b.in{color:#12805c}
+span.out,b.out{color:#c0392b}
+b.move{color:var(--accent)}
+:root.dark b.in,:root.dark span.in{color:#4fd19a}
+:root.dark b.out,:root.dark span.out{color:#ff8a80}
