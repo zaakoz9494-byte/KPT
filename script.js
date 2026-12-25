@@ -4,15 +4,12 @@ const KEY = 'moneybook-v1';
 const $ = s => document.querySelector(s);
 let db = { accounts: [], txns: [], rate: '' };
 let locked = false;
-try {
-  const saved = localStorage.getItem(KEY);
-  if (saved) db = JSON.parse(saved);
-} catch { locked = true; }
+locked = true; // stays locked until the cloud copy has loaded
+let cloud = null, stop = null;
 
 function save() {
-  if (locked) return say('Saved data could not be read, so nothing is being saved.');
-  try { localStorage.setItem(KEY, JSON.stringify(db)); }
-  catch { say('Could not save. Download a backup now.'); }
+  if (locked || !cloud) return say('Cloud data is not loaded, so nothing was saved.');
+  cloud.set({ data: JSON.stringify(db) }).catch(e => say('Not saved: ' + e.message));
 }
 const say = t => { $('#msg').textContent = t; };
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -208,23 +205,39 @@ document.addEventListener('change', async e => {
 addEventListener('hashchange', render);
 render();
 
-// Simple screen lock. Anyone who can open these files can read or bypass it.
-const LOGIN = { user: 'KPT', pass: '9292' };
+// Firebase login and cloud storage
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth(), store = firebase.firestore();
 const signedIn = on => document.body.classList.toggle('signed-out', !on);
-signedIn(sessionStorage.getItem('kpt-session') === '1');
-$('#login').addEventListener('submit', e => {
+
+auth.onAuthStateChanged(user => {
+  if (stop) stop();
+  stop = cloud = null; locked = true;
+  db = { accounts: [], txns: [], rate: '' };
+  signedIn(!!user); render();
+  if (!user) return;
+  cloud = store.collection('users').doc(user.uid);
+  stop = cloud.onSnapshot({ includeMetadataChanges: true }, snap => {
+    try {
+      if (snap.exists) { db = JSON.parse(snap.data().data); locked = false; }
+      else {
+        if (snap.metadata.fromCache || !locked) return;
+        const old = localStorage.getItem(KEY); // records made before Firebase
+        if (old && confirm('Upload the records saved in this browser to Firebase?')) db = JSON.parse(old);
+        locked = false; save();
+      }
+      render();
+    } catch (e) { locked = true; say('Could not read your data: ' + e.message); }
+  }, e => say('Cloud error: ' + e.message));
+});
+
+$('#login').addEventListener('submit', async e => {
   e.preventDefault();
-  if ($('#user').value.trim() !== LOGIN.user || $('#pass').value !== LOGIN.pass) {
-    $('#login-error').textContent = 'Wrong username or password.';
-    return;
-  }
-  sessionStorage.setItem('kpt-session', '1');
-  e.target.reset();
   $('#login-error').textContent = '';
-  signedIn(true);
+  try {
+    await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
+    await auth.signInWithEmailAndPassword($('#user').value.trim(), $('#pass').value);
+    e.target.reset();
+  } catch (err) { $('#login-error').textContent = 'Login failed (' + err.code + ').'; }
 });
-$('#logout').addEventListener('click', () => {
-  sessionStorage.removeItem('kpt-session');
-  $('#dlg').close();
-  signedIn(false);
-});
+$('#logout').addEventListener('click', () => { $('#dlg').close(); say(''); auth.signOut(); });
