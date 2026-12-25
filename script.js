@@ -219,9 +219,11 @@ auth.onAuthStateChanged(user => {
   cloud = store.collection('users').doc(user.uid);
   stop = cloud.onSnapshot({ includeMetadataChanges: true }, snap => {
     try {
-      if (snap.exists) { db = JSON.parse(snap.data().data); locked = false; }
+      const empty = { accounts: [], txns: [], rate: '' };
+      if (snap.exists) { db = snap.data().data ? JSON.parse(snap.data().data) : empty; locked = false; say(''); }
       else {
-        if (snap.metadata.fromCache || !locked) return;
+        if (snap.metadata.fromCache) return;
+        if (!locked) { db = empty; render(); return; } // removed in Firebase while open
         const old = localStorage.getItem(KEY); // records made before Firebase
         if (old && confirm('Upload the records saved in this browser to Firebase?')) db = JSON.parse(old);
         locked = false; save();
