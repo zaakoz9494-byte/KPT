@@ -5,12 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KPT ENTERPRISES</title>
 <link rel="stylesheet" href="style.css">
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js" defer></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js" defer></script>
+<script src="firebase-config.js" defer></script>
 <script src="script.js" defer></script>
 </head>
 <body class="signed-out">
 <form id="login">
   <h1>KPT ENTERPRISES</h1>
-  <input id="user" placeholder="Username" autocomplete="username" required>
+  <input id="user" type="email" placeholder="Email" autocomplete="username" required>
   <input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
   <button>Log in</button>
   <p id="login-error" role="alert"></p>
