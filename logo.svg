@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">
+<rect width="600" height="600" rx="96" fill="#14284b"/>
+<g fill="none" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+<path d="M180 140H410M370 100l42 40-42 40" stroke="#2fbfae"/>
+<path d="M420 230H190M230 190l-42 40 42 40" stroke="#f08a2c"/></g>
+<g font-family="Segoe UI, Arial, sans-serif" fill="#fff" text-anchor="middle">
+<text x="300" y="430" font-size="150" font-weight="800">KPT</text>
+<text x="300" y="505" font-size="50" font-weight="600" textLength="430" lengthAdjust="spacingAndGlyphs">ENTERPRISES</text></g></svg>
