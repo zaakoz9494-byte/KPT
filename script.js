@@ -48,7 +48,7 @@ const txTable = list => table(['Date', 'Type', 'Description', 'Amount', 'Account
   list.map(t => [esc(t.date), esc(t.type + (t.type === 'transfer' ? ` (${t.status})` : '')), esc(t.desc),
     fmt(t.amount, t.cur), esc(t.entries.map(e => acc(e.acc)?.name).filter((v, i, a) => a.indexOf(v) === i).join(' to ')),
     esc(t.category), esc(t.ref),
-    `<button data-del="${esc(t.id)}">Delete</button>`]));
+    `<button data-edit="${esc(t.id)}">Edit</button> <button data-del="${esc(t.id)}">Delete</button>`]));
 
 function side(cur) {
   const accounts = db.accounts.filter(a => a.cur === cur);
@@ -68,8 +68,8 @@ function side(cur) {
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${fmt(v, cur)}</dd>`).join('')}</dl></section>` };
 }
 
-const card = (cur, s) => `<section class="worth ${cur}"><h2>${cur === 'AED' ? 'UAE' : 'India'} net worth</h2>
-  <p>${fmt(s.net, cur)}</p><div><span>Bank<b>${fmt(s.bank, cur)}</b></span><span>Cash<b>${fmt(s.cash, cur)}</b></span></div></section>`;
+const card = (cur, s) => `<a class="worth ${cur}" href="#accounts-${cur}"><h2>${cur === 'AED' ? 'UAE' : 'India'} net worth</h2>
+  <p>${fmt(s.net, cur)}</p><div><span>Bank<b>${fmt(s.bank, cur)}</b></span><span>Cash<b>${fmt(s.cash, cur)}</b></span></div></a>`;
 
 function chart(cur) {
   const now = new Date();
@@ -81,7 +81,7 @@ function chart(cur) {
       sum(list.map(t => t.type === 'expense' ? t.amount : t.status === 'completed' ? t.fee : 0))];
   });
   const max = Math.max(1, ...data.flatMap(d => [d[1], d[2]]));
-  const bar = (n, cls, label) => `<i class="${cls}" style="height:${n / max * 140}px" title="${label} ${fmt(n, cur)}"></i>`;
+  const bar = (n, cls, label) => `<i class="${cls}" style="height:${n / max * 140}px" data-tip="${label}: ${fmt(n, cur)}" tabindex="0" aria-label="${label} ${fmt(n, cur)}"></i>`;
   return `<section class="panel"><h2>${cur} income and expenses</h2>
     <small><span class="in">■ Income</span> <span class="out">■ Expenses</span></small>
     <div class="chart">${data.map(([m, a, b]) => `<div><div>${bar(a, 'in', 'Income')}${bar(b, 'out', 'Expenses')}</div>${m}</div>`).join('')}</div></section>`;
@@ -95,7 +95,7 @@ const recent = list => `<section class="panel recent"><h2>Recent transactions</h
 
 function render() {
   const page = location.hash.slice(1) || 'dashboard';
-  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + page));
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + page.split('-')[0]));
   const sorted = [...db.txns].sort((a, b) => b.date.localeCompare(a.date));
   let html = '';
   if (page === 'dashboard') {
@@ -107,9 +107,11 @@ function render() {
       <div class="split">${chart('AED')}${chart('INR')}</div>${recent(sorted.slice(0, 5))}
       <h2>Details</h2><div class="split">${a.html}${i.html}</div>
       <h2>Repayments you need to make</h2>${table(['Lender', 'Due', 'Left'], upcoming.map(t => [esc(t.desc), esc(t.due), fmt(due(t), t.cur)]))}`;
-  } else if (page === 'accounts') {
-    html = '<h2>Accounts</h2>' + table(['Bank', 'Nickname', 'Type', 'Balance', 'Notes'],
-      db.accounts.map(a => [esc(a.bank), esc(a.name), esc(a.type), fmt(balance(a), a.cur), esc(a.notes)]));
+  } else if (page.startsWith('accounts')) {
+    const only = page.split('-')[1];
+    html = '<h2>Accounts</h2>' + (only ? '<p><a href="#accounts">Show all accounts</a></p>' : '') + table(['Bank', 'Nickname', 'Type', 'Balance', 'Notes', ''],
+      db.accounts.filter(a => !only || a.cur === only).map(a => [esc(a.bank), esc(a.name), esc(a.type), fmt(balance(a), a.cur), esc(a.notes),
+        `<button data-editacc="${esc(a.id)}">Edit</button> <button data-delacc="${esc(a.id)}">Delete</button>`]));
   } else if (page === 'transactions') {
     html = '<h2>Transactions</h2><input id="search" placeholder="Search date, type, text or account" size="32"><div id="list">' + txTable(sorted) + '</div>';
   } else if (page === 'credit') {
@@ -126,13 +128,13 @@ function render() {
 }
 
 // Forms: [name, label, type or options, optional]
-function openForm(kind, loan) {
+function openForm(kind, loan, old) {
   const accounts = db.accounts.filter(a => !loan || a.cur === loan.cur)
     .map(a => [a.id, `${a.name} (${a.cur})`]);
   if (kind !== 'account' && !accounts.length) return say('Add a matching account first.');
   const date = ['date', 'Date', 'date'], amount = ['amount', 'Amount'], from = ['acc', 'Account', accounts];
   const fields = kind === 'account' ? [['bank', 'Bank name (or Cash)'], ['name', 'Nickname'],
-      ['cur', 'Country', [['AED', 'UAE (AED)'], ['INR', 'India (INR)']]],
+      ...(old ? [] : [['cur', 'Country', [['AED', 'UAE (AED)'], ['INR', 'India (INR)']]]]),
       ['type', 'Type', ['Savings', 'Current', 'Cash', 'Other'].map(x => [x, x])],
       ['opening', 'Opening balance'], ['notes', 'Notes', 'text', true]]
     : kind === 'transfer' ? [['acc', 'From', accounts], ['to', 'To', accounts], ['amount', 'Amount sent'],
@@ -152,15 +154,56 @@ function openForm(kind, loan) {
       : `<input name="${n}" type="${type}" ${opt ? '' : 'required'} ${n === 'category' ? 'list="cats"' : ''} value="${n === 'date' ? today() : ''}">`}</label>`).join('')
     + `<datalist id="cats">${cats.map(c => `<option value="${c}">`).join('')}</datalist>
       <p id="err" role="alert"></p><button>Save</button> <button type="button" id="cancel">Cancel</button>`;
+  if (old) for (const [name, value] of Object.entries(formValues(kind, old))) {
+    const el = $('#form').elements[name];
+    if (el) el.value = value;
+  }
   $('#form').onsubmit = e => {
     e.preventDefault();
     try {
-      add(kind, Object.fromEntries(new FormData(e.target)), loan);
+      const data = Object.fromEntries(new FormData(e.target));
+      if (old) update(kind, data, old); else add(kind, data, loan);
       $('#dlg').close(); say('Saved.'); save(); render();
     } catch (err) { $('#err').textContent = err.message; }
   };
   $('#cancel').onclick = () => $('#dlg').close();
   $('#dlg').showModal();
+}
+
+const plain = n => (n / 100).toFixed(2);
+
+function formValues(kind, t) {
+  if (kind === 'account') return { ...t, opening: plain(t.opening) };
+  const v = { ...t, amount: plain(t.amount), acc: t.entries[0].acc };
+  if (kind === 'transfer') {
+    const debit = -t.entries[0].amt, got = t.entries[1].amt;
+    v.to = t.entries[1].acc;
+    v.fee = plain(t.fee);
+    v.mode = t.fee && debit === t.amount ? 'inside' : 'top';
+    const calculated = convert(debit - t.fee, t.rate, t.cur);
+    v.received = got === calculated ? '' : plain(got);
+  }
+  return v;
+}
+
+// Re-creates the record under the same id; restores the old list if anything is invalid
+function update(kind, f, old) {
+  if (kind === 'account') {
+    const target = acc(old.id);
+    if (!target) throw Error('This account no longer exists.');
+    return Object.assign(target, f, { opening: money(f.opening, true) });
+  }
+  const before = db.txns;
+  if (!before.some(t => t.id === old.id)) throw Error('This record no longer exists.');
+  db.txns = before.filter(t => t.id !== old.id);
+  try {
+    add(kind, f, old.loan && db.txns.find(t => t.id === old.loan));
+    const t = db.txns.at(-1);
+    t.id = old.id;
+    const paid = repaid(t);
+    if (paid && (t.amount < paid || t.cur !== old.cur))
+      throw Error('Repayments exist: keep the same currency and at least the repaid amount.');
+  } catch (e) { db.txns = before; throw e; }
 }
 
 function add(kind, f, loan) {
@@ -200,6 +243,16 @@ document.addEventListener('click', e => {
     if (db.txns.some(t => t.loan === b.dataset.del)) return say('Delete its repayments first.');
     if (!confirm('Delete this record? Balances will be recalculated.')) return;
     db.txns = db.txns.filter(t => t.id !== b.dataset.del); save(); render();
+  }
+  if (b.dataset.edit) {
+    const old = db.txns.find(t => t.id === b.dataset.edit);
+    openForm(old.type, old.loan && db.txns.find(t => t.id === old.loan), old);
+  }
+  if (b.dataset.editacc) openForm('account', undefined, acc(b.dataset.editacc));
+  if (b.dataset.delacc) {
+    if (db.txns.some(t => t.entries.some(x => x.acc === b.dataset.delacc))) return say('Delete this account’s transactions first.');
+    if (!confirm('Delete this account?')) return;
+    db.accounts = db.accounts.filter(a => a.id !== b.dataset.delacc); save(); render();
   }
   if (b.id === 'theme') document.documentElement.classList.toggle('dark');
   if (b.id === 'backup') {
