@@ -64,9 +64,34 @@ function side(cur) {
     ['Income this month', total(month, 'income')], ['Spent this month', total(month, 'expense') + fees(month)],
     ['Owed to you', owed('lend')], ['You owe', owed('borrow')],
     ['Net worth', bank + cash + owed('lend') - owed('borrow')]];
-  return { net: rows.at(-1)[1], html: `<section class="side ${cur}"><h2>${cur === 'AED' ? 'UAE' : 'India'}</h2>
+  return { net: rows.at(-1)[1], bank, cash, html: `<section class="side ${cur}"><h2>${cur === 'AED' ? 'UAE' : 'India'}</h2>
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${fmt(v, cur)}</dd>`).join('')}</dl></section>` };
 }
+
+const card = (cur, s) => `<section class="worth ${cur}"><h2>${cur === 'AED' ? 'UAE' : 'India'} net worth</h2>
+  <p>${fmt(s.net, cur)}</p><div><span>Bank<b>${fmt(s.bank, cur)}</b></span><span>Cash<b>${fmt(s.cash, cur)}</b></span></div></section>`;
+
+function chart(cur) {
+  const now = new Date();
+  const months = [5, 4, 3, 2, 1, 0].map(i => new Date(now.getFullYear(), now.getMonth() - i, 1));
+  const data = months.map(d => {
+    const list = db.txns.filter(t => t.cur === cur && t.date.startsWith(d.toLocaleDateString('en-CA').slice(0, 7)));
+    return [d.toLocaleDateString('en', { month: 'short' }),
+      sum(list.filter(t => t.type === 'income').map(t => t.amount)),
+      sum(list.map(t => t.type === 'expense' ? t.amount : t.status === 'completed' ? t.fee : 0))];
+  });
+  const max = Math.max(1, ...data.flatMap(d => [d[1], d[2]]));
+  const bar = (n, cls, label) => `<i class="${cls}" style="height:${n / max * 140}px" title="${label} ${fmt(n, cur)}"></i>`;
+  return `<section class="panel"><h2>${cur} income and expenses</h2>
+    <small><span class="in">■ Income</span> <span class="out">■ Expenses</span></small>
+    <div class="chart">${data.map(([m, a, b]) => `<div><div>${bar(a, 'in', 'Income')}${bar(b, 'out', 'Expenses')}</div>${m}</div>`).join('')}</div></section>`;
+}
+
+const recent = list => `<section class="panel recent"><h2>Recent transactions</h2>${list.map(t => {
+  const amt = t.entries[0].amt, cls = t.type === 'transfer' ? 'move' : amt < 0 ? 'out' : 'in';
+  return `<p><span>${esc(t.desc || t.type)}<small>${esc(t.date)}, ${esc(t.type)}${t.type === 'transfer' ? ` (${esc(t.status)})` : ''}</small></span>
+    <b class="${cls}">${cls === 'move' ? '' : amt < 0 ? '− ' : '+ '}${fmt(t.amount, t.cur)}</b></p>`;
+}).join('') || '<p>No transactions yet.</p>'}</section>`;
 
 function render() {
   const page = location.hash.slice(1) || 'dashboard';
@@ -78,9 +103,10 @@ function render() {
     let combined = 'Set an exchange rate in Settings to see combined net worth.';
     if (db.rate) combined = `Combined net worth at ${esc(db.rate)}: ${fmt(i.net + Math.sign(a.net) * convert(Math.abs(a.net), db.rate, 'AED'), 'INR')}`;
     const upcoming = db.txns.filter(t => t.type === 'borrow' && due(t)).sort((x, y) => (x.due || '9').localeCompare(y.due || '9'));
-    html = `<div class="split">${a.html}${i.html}</div><p>${combined}</p>
-      <h2>Repayments you need to make</h2>${table(['Lender', 'Due', 'Left'], upcoming.map(t => [esc(t.desc), esc(t.due), fmt(due(t), t.cur)]))}
-      <h2>Recent transactions</h2>${txTable(sorted.slice(0, 5))}`;
+    html = `<div class="split">${card('AED', a)}${card('INR', i)}</div><p>${combined}</p>
+      <div class="split">${chart('AED')}${chart('INR')}</div>${recent(sorted.slice(0, 5))}
+      <h2>Details</h2><div class="split">${a.html}${i.html}</div>
+      <h2>Repayments you need to make</h2>${table(['Lender', 'Due', 'Left'], upcoming.map(t => [esc(t.desc), esc(t.due), fmt(due(t), t.cur)]))}`;
   } else if (page === 'accounts') {
     html = '<h2>Accounts</h2>' + table(['Bank', 'Nickname', 'Type', 'Balance', 'Notes'],
       db.accounts.map(a => [esc(a.bank), esc(a.name), esc(a.type), fmt(balance(a), a.cur), esc(a.notes)]));
