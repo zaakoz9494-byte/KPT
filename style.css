@@ -78,3 +78,17 @@ span.out,b.out{color:#c0392b}
 b.move{color:var(--accent)}
 :root.dark b.in,:root.dark span.in{color:#4fd19a}
 :root.dark b.out,:root.dark span.out{color:#ff8a80}
+
+/* Hover effects */
+a.worth{display:block;text-decoration:none;transition:transform .2s,box-shadow .2s}
+a.worth:hover{transform:translateY(-5px);box-shadow:0 14px 28px #14284b40}
+button{transition:transform .15s,filter .15s}
+button:hover{transform:translateY(-2px);filter:brightness(1.08)}
+.recent p:hover{background:var(--bg)}
+.chart i{position:relative}
+.chart i:hover,.chart i:focus{filter:brightness(1.25)}
+.chart i:hover::after,.chart i:focus::after{content:attr(data-tip);position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:6px;padding:5px 9px;border-radius:8px;background:#14284b;color:#fff;font:12px system-ui;white-space:nowrap;z-index:5}
+@media(prefers-reduced-motion:reduce){a.worth,button{transition:none}}
+
+nav strong{display:flex;align-items:center;gap:8px;font-size:.95rem}
+nav strong img{border:1px solid #ffffff40;border-radius:8px}
