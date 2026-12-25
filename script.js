@@ -1,0 +1,230 @@
+// Money is stored as whole fils/paise. Balances are always recalculated from
+// the transaction list, so deleting a record reverses it exactly.
+const KEY = 'moneybook-v1';
+const $ = s => document.querySelector(s);
+let db = { accounts: [], txns: [], rate: '' };
+let locked = false;
+try {
+  const saved = localStorage.getItem(KEY);
+  if (saved) db = JSON.parse(saved);
+} catch { locked = true; }
+
+function save() {
+  if (locked) return say('Saved data could not be read, so nothing is being saved.');
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch { say('Could not save. Download a backup now.'); }
+}
+const say = t => { $('#msg').textContent = t; };
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const fmt = (n, c) => (c === 'AED' ? 'AED ' : '₹') +
+  (n / 100).toLocaleString(c === 'AED' ? 'en-AE' : 'en-IN', { minimumFractionDigits: 2 });
+const acc = id => db.accounts.find(a => a.id === id);
+const sum = list => list.reduce((s, n) => s + n, 0);
+
+function money(v, zero) {
+  const m = /^(\d{1,11})(?:\.(\d{1,2}))?$/.exec(String(v).replace(/,/g, '').trim());
+  const n = m ? Number(m[1]) * 100 + Number((m[2] || '').padEnd(2, '0')) : NaN;
+  if (Number.isNaN(n) || (!zero && !n)) throw Error('Enter a valid amount, up to 2 decimals.');
+  return n;
+}
+function convert(n, rate, from) {
+  const m = /^(\d{1,4})(?:\.(\d{1,6}))?$/.exec(rate.trim());
+  const r = m ? BigInt(m[1]) * 1000000n + BigInt((m[2] || '').padEnd(6, '0')) : 0n;
+  if (!r) throw Error('Enter the rate as INR for 1 AED, for example 23.50.');
+  const [a, b] = from === 'AED' ? [r, 1000000n] : [1000000n, r];
+  return Number((BigInt(n) * a + b / 2n) / b);
+}
+
+const balance = a => a.opening + sum(db.txns.filter(t => t.status !== 'pending' && t.status !== 'failed')
+  .flatMap(t => t.entries).filter(e => e.acc === a.id).map(e => e.amt));
+const repaid = loan => sum(db.txns.filter(t => t.loan === loan.id).map(t => t.amount));
+const due = loan => loan.amount - repaid(loan);
+const status = l => !due(l) ? 'Fully paid' : l.due && l.due < today() ? 'Overdue' : repaid(l) ? 'Partially paid' : 'Pending';
+const today = () => new Date().toLocaleDateString('en-CA');
+
+const table = (heads, rows) => rows.length
+  ? `<div class="scroll"><table><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r =>
+      `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`
+  : '<p>Nothing here yet. Use the buttons above to add your first record.</p>';
+
+const txTable = list => table(['Date', 'Type', 'Description', 'Amount', 'Account', 'Category', 'Reference', ''],
+  list.map(t => [esc(t.date), esc(t.type + (t.type === 'transfer' ? ` (${t.status})` : '')), esc(t.desc),
+    fmt(t.amount, t.cur), esc(t.entries.map(e => acc(e.acc)?.name).filter((v, i, a) => a.indexOf(v) === i).join(' to ')),
+    esc(t.category), esc(t.ref),
+    `<button data-del="${esc(t.id)}">Delete</button>`]));
+
+function side(cur) {
+  const accounts = db.accounts.filter(a => a.cur === cur);
+  const month = db.txns.filter(t => t.cur === cur && t.date.startsWith(today().slice(0, 7)));
+  const total = (list, type) => sum(list.filter(t => t.type === type).map(t => t.amount));
+  const all = db.txns.filter(t => t.cur === cur);
+  const fees = list => sum(list.filter(t => t.status === 'completed').map(t => t.fee));
+  const owed = type => sum(all.filter(t => t.type === type).map(due));
+  const bank = sum(accounts.filter(a => a.type !== 'Cash').map(balance));
+  const cash = sum(accounts.filter(a => a.type === 'Cash').map(balance));
+  const rows = [['Bank balance', bank], ['Cash', cash], ['Total income', total(all, 'income')],
+    ['Total expenses, with fees', total(all, 'expense') + fees(all)],
+    ['Income this month', total(month, 'income')], ['Spent this month', total(month, 'expense') + fees(month)],
+    ['Owed to you', owed('lend')], ['You owe', owed('borrow')],
+    ['Net worth', bank + cash + owed('lend') - owed('borrow')]];
+  return { net: rows.at(-1)[1], html: `<section class="side ${cur}"><h2>${cur === 'AED' ? 'UAE' : 'India'}</h2>
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${fmt(v, cur)}</dd>`).join('')}</dl></section>` };
+}
+
+function render() {
+  const page = location.hash.slice(1) || 'dashboard';
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + page));
+  const sorted = [...db.txns].sort((a, b) => b.date.localeCompare(a.date));
+  let html = '';
+  if (page === 'dashboard') {
+    const a = side('AED'), i = side('INR');
+    let combined = 'Set an exchange rate in Settings to see combined net worth.';
+    if (db.rate) combined = `Combined net worth at ${esc(db.rate)}: ${fmt(i.net + Math.sign(a.net) * convert(Math.abs(a.net), db.rate, 'AED'), 'INR')}`;
+    const upcoming = db.txns.filter(t => t.type === 'borrow' && due(t)).sort((x, y) => (x.due || '9').localeCompare(y.due || '9'));
+    html = `<div class="split">${a.html}${i.html}</div><p>${combined}</p>
+      <h2>Repayments you need to make</h2>${table(['Lender', 'Due', 'Left'], upcoming.map(t => [esc(t.desc), esc(t.due), fmt(due(t), t.cur)]))}
+      <h2>Recent transactions</h2>${txTable(sorted.slice(0, 5))}`;
+  } else if (page === 'accounts') {
+    html = '<h2>Accounts</h2>' + table(['Bank', 'Nickname', 'Type', 'Balance', 'Notes'],
+      db.accounts.map(a => [esc(a.bank), esc(a.name), esc(a.type), fmt(balance(a), a.cur), esc(a.notes)]));
+  } else if (page === 'transactions') {
+    html = '<h2>Transactions</h2><input id="search" placeholder="Search date, type, text or account" size="32"><div id="list">' + txTable(sorted) + '</div>';
+  } else if (page === 'credit') {
+    html = [['lend', 'Money you gave'], ['borrow', 'Money you borrowed']].map(([type, title]) => `<h2>${title}</h2>` +
+      table(['Person', 'Date', 'Amount', 'Repaid', 'Left', 'Status', ''], sorted.filter(t => t.type === type).map(t =>
+        [esc(t.desc), esc(t.date), fmt(t.amount, t.cur), fmt(repaid(t), t.cur), fmt(due(t), t.cur), status(t),
+          due(t) ? `<button data-repay="${esc(t.id)}">Record repayment</button>` : '']))).join('');
+  } else {
+    html = `<h2>Settings</h2><p><label>INR for 1 AED <input id="rate" value="${esc(db.rate)}"></label></p>
+      <p><button id="theme">Switch light or dark</button> <button id="backup">Download backup</button></p>
+      <p><label>Restore a backup <input type="file" id="restore" accept=".json"></label></p>`;
+  }
+  $('#view').innerHTML = html;
+}
+
+// Forms: [name, label, type or options, optional]
+function openForm(kind, loan) {
+  const accounts = db.accounts.filter(a => !loan || a.cur === loan.cur)
+    .map(a => [a.id, `${a.name} (${a.cur})`]);
+  if (kind !== 'account' && !accounts.length) return say('Add a matching account first.');
+  const date = ['date', 'Date', 'date'], amount = ['amount', 'Amount'], from = ['acc', 'Account', accounts];
+  const fields = kind === 'account' ? [['bank', 'Bank name (or Cash)'], ['name', 'Nickname'],
+      ['cur', 'Country', [['AED', 'UAE (AED)'], ['INR', 'India (INR)']]],
+      ['type', 'Type', ['Savings', 'Current', 'Cash', 'Other'].map(x => [x, x])],
+      ['opening', 'Opening balance'], ['notes', 'Notes', 'text', true]]
+    : kind === 'transfer' ? [['acc', 'From', accounts], ['to', 'To', accounts], ['amount', 'Amount sent'],
+      ['rate', 'INR for 1 AED'], ['fee', 'Fee, in sending currency', 'text', true],
+      ['mode', 'How is the fee charged?', [['top', 'On top of the amount'], ['inside', 'Taken out of the amount']]],
+      ['received', 'Actual amount received (if different)', 'text', true], date,
+      ['status', 'Status', ['completed', 'pending', 'failed'].map(x => [x, x])],
+      ['desc', 'Provider'], ['ref', 'Reference number', 'text', true]]
+    : [['desc', loan ? 'Note' : kind === 'lend' || kind === 'borrow' ? 'Person’s name' : 'Title'], amount, from, date,
+      ...(kind === 'income' || kind === 'expense' ? [['category', 'Category']] : []),
+      ...(kind === 'lend' || kind === 'borrow' ? [['due', 'Repay by', 'date', true]] : []),
+      ['ref', 'Reference or notes', 'text', true]];
+  const cats = kind === 'income' ? ['Salary', 'Business Income', 'Other Income']
+    : ['Food', 'Transportation', 'Rent', 'Shopping', 'Bills and Utilities', 'Medical', 'Travel', 'Family', 'Business', 'Other'];
+  $('#form').innerHTML = fields.map(([n, label, type = 'text', opt]) => `<label>${label}${Array.isArray(type)
+      ? `<select name="${n}">${type.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</select>`
+      : `<input name="${n}" type="${type}" ${opt ? '' : 'required'} ${n === 'category' ? 'list="cats"' : ''} value="${n === 'date' ? today() : ''}">`}</label>`).join('')
+    + `<datalist id="cats">${cats.map(c => `<option value="${c}">`).join('')}</datalist>
+      <p id="err" role="alert"></p><button>Save</button> <button type="button" id="cancel">Cancel</button>`;
+  $('#form').onsubmit = e => {
+    e.preventDefault();
+    try {
+      add(kind, Object.fromEntries(new FormData(e.target)), loan);
+      $('#dlg').close(); say('Saved.'); save(); render();
+    } catch (err) { $('#err').textContent = err.message; }
+  };
+  $('#cancel').onclick = () => $('#dlg').close();
+  $('#dlg').showModal();
+}
+
+function add(kind, f, loan) {
+  const id = crypto.randomUUID();
+  if (kind === 'account') return db.accounts.push({ ...f, id, opening: money(f.opening, true) });
+  const a = acc(f.acc), amount = money(f.amount);
+  const t = { id, type: kind, date: f.date, desc: f.desc, category: f.category || '', ref: f.ref || '',
+    due: f.due || '', cur: a.cur, amount, fee: 0 };
+  const out = kind === 'expense' || kind === 'lend' || (loan && loan.type === 'borrow');
+  t.entries = [{ acc: a.id, amt: out ? -amount : amount }];
+  if (loan) {
+    if (amount > due(loan)) throw Error('That is more than the amount left.');
+    t.type = 'repayment'; t.loan = loan.id;
+  }
+  if (kind === 'transfer') {
+    const to = acc(f.to);
+    if (to.cur === a.cur) throw Error('Choose one UAE account and one India account.');
+    t.fee = money(f.fee || '0', true);
+    const sent = f.mode === 'inside' ? amount - t.fee : amount;
+    if (sent <= 0) throw Error('The fee must be less than the amount.');
+    const got = f.received ? money(f.received) : convert(sent, f.rate, a.cur);
+    Object.assign(t, { status: f.status, rate: f.rate, desc: f.desc,
+      entries: [{ acc: a.id, amt: -(sent + t.fee) }, { acc: to.id, amt: got }] });
+  }
+  db.txns.push(t);
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.new) openForm(b.dataset.new);
+  if (b.dataset.repay) {
+    const loan = db.txns.find(t => t.id === b.dataset.repay);
+    openForm('repayment', loan);
+  }
+  if (b.dataset.del) {
+    if (db.txns.some(t => t.loan === b.dataset.del)) return say('Delete its repayments first.');
+    if (!confirm('Delete this record? Balances will be recalculated.')) return;
+    db.txns = db.txns.filter(t => t.id !== b.dataset.del); save(); render();
+  }
+  if (b.id === 'theme') document.documentElement.classList.toggle('dark');
+  if (b.id === 'backup') {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(db)], { type: 'application/json' }));
+    link.download = `kpt-enterprises-${today()}.json`; link.click();
+  }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'search') {
+    const q = e.target.value.toLowerCase();
+    document.querySelectorAll('#list tr').forEach((r, i) => { r.hidden = i > 0 && !r.textContent.toLowerCase().includes(q); });
+  }
+});
+document.addEventListener('change', async e => {
+  try {
+    if (e.target.id === 'rate') {
+      if (e.target.value) convert(100, e.target.value, 'AED');
+      db.rate = e.target.value.trim(); save(); say('Rate saved.');
+    }
+    if (e.target.id === 'restore') {
+      const data = JSON.parse(await e.target.files[0].text());
+      if (!Array.isArray(data.accounts) || !Array.isArray(data.txns)) throw Error('That is not a KPT ENTERPRISES backup.');
+      if (!confirm('Replace all current records with this backup?')) return;
+      db = data; locked = false; save(); render(); say('Backup restored.');
+    }
+  } catch (err) { say(err.message); }
+});
+addEventListener('hashchange', render);
+render();
+
+// Simple screen lock. Anyone who can open these files can read or bypass it.
+const LOGIN = { user: 'KPT', pass: '9292' };
+const signedIn = on => document.body.classList.toggle('signed-out', !on);
+signedIn(sessionStorage.getItem('kpt-session') === '1');
+$('#login').addEventListener('submit', e => {
+  e.preventDefault();
+  if ($('#user').value.trim() !== LOGIN.user || $('#pass').value !== LOGIN.pass) {
+    $('#login-error').textContent = 'Wrong username or password.';
+    return;
+  }
+  sessionStorage.setItem('kpt-session', '1');
+  e.target.reset();
+  $('#login-error').textContent = '';
+  signedIn(true);
+});
+$('#logout').addEventListener('click', () => {
+  sessionStorage.removeItem('kpt-session');
+  $('#dlg').close();
+  signedIn(false);
+});

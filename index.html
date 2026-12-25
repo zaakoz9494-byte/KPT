@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KPT ENTERPRISES</title>
+<link rel="stylesheet" href="style.css">
+<script src="script.js" defer></script>
+</head>
+<body class="signed-out">
+<form id="login">
+  <h1>KPT ENTERPRISES</h1>
+  <input id="user" placeholder="Username" autocomplete="username" required>
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
+  <button>Log in</button>
+  <p id="login-error" role="alert"></p>
+</form>
+<nav>
+  <strong>KPT ENTERPRISES</strong>
+  <a href="#dashboard">Dashboard</a><a href="#accounts">Accounts</a>
+  <a href="#transactions">Transactions</a><a href="#credit">Credit</a>
+  <a href="#settings">Settings</a>
+  <button id="logout" type="button">Log out</button>
+</nav>
+<main>
+  <div class="actions">
+    <button data-new="income">Add income</button>
+    <button data-new="expense">Add expense</button>
+    <button data-new="transfer">Transfer money</button>
+    <button data-new="lend">Give credit</button>
+    <button data-new="borrow">Borrow money</button>
+    <button data-new="account">Add bank account</button>
+  </div>
+  <p id="msg" role="status"></p>
+  <div id="view"></div>
+</main>
+<dialog id="dlg"><form id="form"></form></dialog>
+</body>
+</html>
