@@ -234,7 +234,11 @@ function add(kind, f, loan) {
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.new) openForm(b.dataset.new);
+  if (b.dataset.new === 'cash') {
+    openForm('account');
+    const f = $('#form').elements;
+    f.bank.value = 'Cash'; f.type.value = 'Cash';
+  } else if (b.dataset.new) openForm(b.dataset.new);
   if (b.dataset.repay) {
     const loan = db.txns.find(t => t.id === b.dataset.repay);
     openForm('repayment', loan);
