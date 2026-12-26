@@ -111,7 +111,7 @@ function render() {
     const only = page.split('-')[1];
     html = '<h2>Accounts</h2>' + (only ? '<p><a href="#accounts">Show all accounts</a></p>' : '') + table(['Bank', 'Nickname', 'Type', 'Balance', 'Notes', ''],
       db.accounts.filter(a => !only || a.cur === only).map(a => [esc(a.bank), esc(a.name), esc(a.type), fmt(balance(a), a.cur), esc(a.notes),
-        `<button data-editacc="${esc(a.id)}">Edit</button> <button data-delacc="${esc(a.id)}">Delete</button>`]));
+        `<button data-stmt="${esc(a.id)}">Statement</button> <button data-editacc="${esc(a.id)}">Edit</button> <button data-delacc="${esc(a.id)}">Delete</button>`]));
   } else if (page === 'transactions') {
     html = '<h2>Transactions</h2><input id="search" placeholder="Search date, type, text or account" size="32"><div id="list">' + txTable(sorted) + '</div>';
   } else if (page === 'credit') {
@@ -206,6 +206,73 @@ function update(kind, f, old) {
   } catch (e) { db.txns = before; throw e; }
 }
 
+// Account statement: balance brought forward, then each completed movement in date order
+function statement(a, from, to) {
+  let bal = a.opening;
+  const list = db.txns.filter(t => t.status !== 'pending' && t.status !== 'failed' && t.date <= to)
+    .sort((x, y) => x.date.localeCompare(y.date));
+  const rows = [];
+  let start = bal;
+  for (const t of list) for (const e of t.entries.filter(e => e.acc === a.id)) {
+    bal += e.amt;
+    if (t.date < from) { start = bal; continue; }
+    const fee = t.fee && e.amt < 0 ? ` (includes fee ${plain(t.fee)})` : '';
+    rows.push({ date: t.date, type: t.type, desc: t.desc + fee, ref: t.ref, amt: e.amt, bal });
+  }
+  return { start, rows, end: bal };
+}
+
+function askStatement(a) {
+  $('#form').innerHTML = `<h2>Statement: ${esc(a.name)}</h2>
+    <label>From<input type="date" name="from" value="${today().slice(0, 8)}01" required></label>
+    <label>To<input type="date" name="to" value="${today()}" required></label>
+    <p id="err" role="alert"></p><button value="csv">Download Excel (CSV)</button> <button value="pdf">Save as PDF</button>
+    <button type="button" id="cancel">Cancel</button>`;
+  $('#form').onsubmit = e => {
+    e.preventDefault();
+    const { from, to } = Object.fromEntries(new FormData(e.target));
+    if (from > to) { $('#err').textContent = 'The From date must be before the To date.'; return; }
+    const data = statement(a, from, to);
+    $('#dlg').close();
+    if (e.submitter.value === 'csv') downloadCsv(a, from, to, data);
+    else printStatement(a, from, to, data);
+  };
+  $('#cancel').onclick = () => $('#dlg').close();
+  $('#dlg').showModal();
+}
+
+function downloadCsv(a, from, to, data) {
+  // A leading quote stops Excel from running typed text as a formula
+  const text = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const lines = [['KPT ENTERPRISES'], [text(`${a.bank} - ${a.name} (${a.cur})`)], [`From ${from} to ${to}`],
+    ['Date', 'Type', 'Description', 'Reference', 'Money in', 'Money out', 'Balance'],
+    ['', '', 'Opening balance', '', '', '', plain(data.start)],
+    ...data.rows.map(r => [r.date, r.type, text(r.desc), text(r.ref), r.amt > 0 ? plain(r.amt) : '',
+      r.amt < 0 ? plain(-r.amt) : '', plain(r.bal)]),
+    ['', '', 'Closing balance', '', '', '', plain(data.end)]];
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob(['\ufeff' + lines.map(l => l.join(',')).join('\r\n')], { type: 'text/csv' }));
+  link.download = `statement-${a.name.replace(/[^\w-]+/g, '-')}-${from}-to-${to}.csv`;
+  link.click();
+}
+
+function printStatement(a, from, to, data) {
+  $('#statement')?.remove();
+  const box = document.createElement('div');
+  box.id = 'statement';
+  box.innerHTML = `<img src="icon.svg" width="48" alt=""><h1>KPT ENTERPRISES</h1>
+    <p>Account statement: ${esc(a.bank)}, ${esc(a.name)} (${a.cur})<br>${esc(from)} to ${esc(to)}</p>
+    <p>Opening balance: <b>${fmt(data.start, a.cur)}</b></p>` +
+    table(['Date', 'Description', 'Money in', 'Money out', 'Balance'], data.rows.map(r => [esc(r.date), esc(r.desc),
+      r.amt > 0 ? fmt(r.amt, a.cur) : '', r.amt < 0 ? fmt(-r.amt, a.cur) : '', fmt(r.bal, a.cur)]))
+      .replace('Nothing here yet. Use the buttons above to add your first record.', 'No transactions in this period.') +
+    `<p>Closing balance: <b>${fmt(data.end, a.cur)}</b></p>`;
+  document.body.append(box);
+  document.body.classList.add('printing');
+  addEventListener('afterprint', () => { box.remove(); document.body.classList.remove('printing'); }, { once: true });
+  print();
+}
+
 function add(kind, f, loan) {
   const id = crypto.randomUUID();
   if (kind === 'account') return db.accounts.push({ ...f, id, opening: money(f.opening, true) });
@@ -258,6 +325,7 @@ document.addEventListener('click', e => {
     if (!confirm('Delete this account?')) return;
     db.accounts = db.accounts.filter(a => a.id !== b.dataset.delacc); save(); render();
   }
+  if (b.dataset.stmt) askStatement(acc(b.dataset.stmt));
   if (b.id === 'theme') document.documentElement.classList.toggle('dark');
   if (b.id === 'backup') {
     const link = document.createElement('a');
