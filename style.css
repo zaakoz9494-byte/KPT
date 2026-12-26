@@ -92,3 +92,13 @@ button:hover{transform:translateY(-2px);filter:brightness(1.08)}
 
 nav strong{display:flex;align-items:center;gap:8px;font-size:.95rem}
 nav strong img{border:1px solid #ffffff40;border-radius:8px}
+
+/* Printed statement */
+#statement{display:none}
+@media print{
+  body.printing{display:block;background:#fff;color:#000}
+  body.printing>:not(#statement){display:none}
+  body.printing #statement{display:block}
+  #statement .scroll{overflow:visible;border:0;background:#fff}
+  #statement th,#statement td{white-space:normal;color:#000;background:#fff;padding:6px;font-size:11px}
+}
