@@ -99,6 +99,17 @@ nav strong img{border:1px solid #ffffff40;border-radius:8px}
   body.printing{display:block;background:#fff;color:#000}
   body.printing>:not(#statement){display:none}
   body.printing #statement{display:block}
-  #statement .scroll{overflow:visible;border:0;background:#fff}
-  #statement th,#statement td{white-space:normal;color:#000;background:#fff;padding:6px;font-size:11px}
+  #statement{font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #statement header,#statement .info{display:flex;justify-content:space-between;align-items:center}
+  #statement header{border-bottom:3px solid #14284b}
+  #statement header div{display:flex;align-items:center;gap:10px;font-size:20px;color:#14284b}
+  #statement header p,#statement .info p:last-child{text-align:right}
+  #statement .totals{display:flex;gap:8px;margin-bottom:14px}
+  #statement .totals p{flex:1;border:1px solid #d5dbe6;padding:8px;margin:0}
+  #statement .totals b{display:block;font-size:14px}
+  #statement td{white-space:normal;padding:6px;font-size:11px;border-bottom:1px solid #d5dbe6}
+  #statement thead td{background:#14284b;color:#fff;font-weight:700}
+  #statement .num{text-align:right;white-space:nowrap}
+  #statement .sum td{font-weight:700;background:#eef1f7}
+  #statement .note{color:#555;margin-top:16px}
 }
