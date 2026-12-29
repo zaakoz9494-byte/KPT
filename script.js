@@ -245,10 +245,10 @@ function downloadCsv(a, from, to, data) {
   // A leading quote stops Excel from running typed text as a formula
   const text = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
   const lines = [['KPT ENTERPRISES'], [text(`${a.bank} - ${a.name} (${a.cur})`)], [`From ${from} to ${to}`],
-    ['Date', 'Type', 'Description', 'Reference', 'Money in', 'Money out', 'Balance'],
+    ['Date', 'Type', 'Description', 'Reference', 'Debit', 'Credit', 'Balance'],
     ['', '', 'Opening balance', '', '', '', plain(data.start)],
-    ...data.rows.map(r => [r.date, r.type, text(r.desc), text(r.ref), r.amt > 0 ? plain(r.amt) : '',
-      r.amt < 0 ? plain(-r.amt) : '', plain(r.bal)]),
+    ...data.rows.map(r => [r.date, r.type, text(r.desc), text(r.ref), r.amt < 0 ? plain(-r.amt) : '',
+      r.amt > 0 ? plain(r.amt) : '', plain(r.bal)]),
     ['', '', 'Closing balance', '', '', '', plain(data.end)]];
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob(['\ufeff' + lines.map(l => l.join(',')).join('\r\n')], { type: 'text/csv' }));
@@ -260,13 +260,21 @@ function printStatement(a, from, to, data) {
   $('#statement')?.remove();
   const box = document.createElement('div');
   box.id = 'statement';
-  box.innerHTML = `<img src="icon.svg" width="48" alt=""><h1>KPT ENTERPRISES</h1>
-    <p>Account statement: ${esc(a.bank)}, ${esc(a.name)} (${a.cur})<br>${esc(from)} to ${esc(to)}</p>
-    <p>Opening balance: <b>${fmt(data.start, a.cur)}</b></p>` +
-    table(['Date', 'Description', 'Money in', 'Money out', 'Balance'], data.rows.map(r => [esc(r.date), esc(r.desc),
-      r.amt > 0 ? fmt(r.amt, a.cur) : '', r.amt < 0 ? fmt(-r.amt, a.cur) : '', fmt(r.bal, a.cur)]))
-      .replace('Nothing here yet. Use the buttons above to add your first record.', 'No transactions in this period.') +
-    `<p>Closing balance: <b>${fmt(data.end, a.cur)}</b></p>`;
+  const num = n => (n / 100).toLocaleString(a.cur === 'AED' ? 'en-AE' : 'en-IN', { minimumFractionDigits: 2 });
+  const debit = sum(data.rows.map(r => r.amt < 0 ? -r.amt : 0));
+  const credit = sum(data.rows.map(r => r.amt > 0 ? r.amt : 0));
+  const line = (cells, cls = '') => `<tr class="${cls}">${cells.map((c, i) => `<td class="${i > 2 ? 'num' : ''}">${c}</td>`).join('')}</tr>`;
+  box.innerHTML = `<header><div><img src="icon.svg" width="44" height="44" alt=""><b>KPT ENTERPRISES</b></div>
+      <p><b>Statement of Account</b><br>${esc(from)} to ${esc(to)}</p></header>
+    <div class="info"><p>Bank: <b>${esc(a.bank)}</b><br>Account: <b>${esc(a.name)} (${esc(a.type)})</b></p>
+      <p>Currency: <b>${a.cur}</b><br>Generated: ${today()}</p></div>
+    <div class="totals">${[['Opening balance', data.start], ['Total debit', debit], ['Total credit', credit], ['Closing balance', data.end]]
+      .map(([k, v]) => `<p>${k}<b>${num(v)}</b></p>`).join('')}</div>
+    <table><thead>${line(['Date', 'Description', 'Reference', 'Debit', 'Credit', 'Balance'])}</thead><tbody>
+      ${line([esc(from), 'Opening balance', '', '', '', num(data.start)])}
+      ${data.rows.map(r => line([esc(r.date), esc(r.desc), esc(r.ref), r.amt < 0 ? num(-r.amt) : '', r.amt > 0 ? num(r.amt) : '', num(r.bal)])).join('')}
+      ${line(['', 'Totals', '', num(debit), num(credit), num(data.end)], 'sum')}</tbody></table>
+    <p class="note">Prepared from personal records; not a bank-issued statement.</p>`;
   document.body.append(box);
   document.body.classList.add('printing');
   addEventListener('afterprint', () => { box.remove(); document.body.classList.remove('printing'); }, { once: true });
