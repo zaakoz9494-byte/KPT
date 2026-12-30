@@ -226,7 +226,7 @@ function askStatement(a) {
   $('#form').innerHTML = `<h2>Statement: ${esc(a.name)}</h2>
     <label>From<input type="date" name="from" value="${today().slice(0, 8)}01" required></label>
     <label>To<input type="date" name="to" value="${today()}" required></label>
-    <p id="err" role="alert"></p><button value="csv">Download Excel (CSV)</button> <button value="pdf">Save as PDF</button>
+    <p id="err" role="alert"></p><button value="xlsx">Download Excel</button> <button value="pdf">Save as PDF</button>
     <button type="button" id="cancel">Cancel</button>`;
   $('#form').onsubmit = e => {
     e.preventDefault();
@@ -234,25 +234,57 @@ function askStatement(a) {
     if (from > to) { $('#err').textContent = 'The From date must be before the To date.'; return; }
     const data = statement(a, from, to);
     $('#dlg').close();
-    if (e.submitter.value === 'csv') downloadCsv(a, from, to, data);
+    if (e.submitter.value === 'xlsx') downloadExcel(a, from, to, data).catch(err => say('Excel download failed: ' + err.message));
     else printStatement(a, from, to, data);
   };
   $('#cancel').onclick = () => $('#dlg').close();
   $('#dlg').showModal();
 }
 
-function downloadCsv(a, from, to, data) {
-  // A leading quote stops Excel from running typed text as a formula
-  const text = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const lines = [['KPT ENTERPRISES'], [text(`${a.bank} - ${a.name} (${a.cur})`)], [`From ${from} to ${to}`],
-    ['Date', 'Type', 'Description', 'Reference', 'Debit', 'Credit', 'Balance'],
-    ['', '', 'Opening balance', '', '', '', plain(data.start)],
-    ...data.rows.map(r => [r.date, r.type, text(r.desc), text(r.ref), r.amt < 0 ? plain(-r.amt) : '',
-      r.amt > 0 ? plain(r.amt) : '', plain(r.bal)]),
-    ['', '', 'Closing balance', '', '', '', plain(data.end)]];
+async function downloadExcel(a, from, to, data) {
+  if (!window.ExcelJS) return say('The Excel tool did not load. Check your internet and reload.');
+  const book = new ExcelJS.Workbook();
+  const ws = book.addWorksheet('Statement', { pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToHeight: 0 } });
+  ws.columns = [14, 40, 20, 16, 16, 18].map(width => ({ width }));
+  const fill = color => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: color } });
+  const thin = { style: 'thin', color: { argb: 'FFD5DBE6' } };
+  const title = (text, size) => {
+    const row = ws.addRow([text]);
+    ws.mergeCells(row.number, 1, row.number, 6);
+    row.font = { size, bold: size > 11, color: { argb: 'FF14284B' } };
+  };
+  title('KPT ENTERPRISES', 18);
+  title('Statement of Account', 13);
+  title(`Bank: ${a.bank}    Account: ${a.name} (${a.type})`, 11);
+  title(`Currency: ${a.cur}    Period: ${from} to ${to}    Generated: ${today()}`, 11);
+  ws.addRow([]);
+  const line = (values, style) => {
+    const row = ws.addRow(values);
+    for (let i = 1; i <= 6; i++) {
+      const cell = row.getCell(i);
+      cell.border = { top: thin, bottom: thin, left: thin, right: thin };
+      cell.alignment = { vertical: 'top', wrapText: i < 4, horizontal: i > 3 ? 'right' : 'left' };
+      if (i > 3) cell.numFmt = a.cur === 'INR' ? '[>=10000000]##\\,##\\,##\\,##0.00;[>=100000]##\\,##\\,##0.00;##,##0.00' : '#,##0.00';
+      if (style === 'head') { cell.fill = fill('FF14284B'); cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; }
+      if (style === 'total') { cell.fill = fill('FFEEF1F7'); cell.font = { bold: true }; }
+    }
+    return row;
+  };
+  const debit = sum(data.rows.map(r => r.amt < 0 ? -r.amt : 0));
+  const credit = sum(data.rows.map(r => r.amt > 0 ? r.amt : 0));
+  line(['Date', 'Description', 'Reference', 'Debit', 'Credit', 'Balance'], 'head');
+  const head = ws.rowCount;
+  ws.views = [{ state: 'frozen', ySplit: head }];
+  ws.pageSetup.printTitlesRow = `${head}:${head}`;
+  line([from, 'Opening balance', '', null, null, data.start / 100]);
+  data.rows.forEach(r => line([r.date, r.desc, r.ref, r.amt < 0 ? -r.amt / 100 : null, r.amt > 0 ? r.amt / 100 : null, r.bal / 100]));
+  line(['', 'Totals / closing balance', '', debit / 100, credit / 100, data.end / 100], 'total');
+  ws.addRow([]);
+  title('Prepared from personal records; not a bank-issued statement.', 10);
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob(['\ufeff' + lines.map(l => l.join(',')).join('\r\n')], { type: 'text/csv' }));
-  link.download = `statement-${a.name.replace(/[^\w-]+/g, '-')}-${from}-to-${to}.csv`;
+  link.href = URL.createObjectURL(new Blob([await book.xlsx.writeBuffer()],
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  link.download = `statement-${a.name.replace(/[^\w-]+/g, '-')}-${from}-to-${to}.xlsx`;
   link.click();
 }
 
