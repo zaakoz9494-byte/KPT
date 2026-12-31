@@ -7,7 +7,20 @@ let locked = false;
 locked = true; // stays locked until the cloud copy has loaded
 let cloud = null, stop = null;
 
+let range = {};
+// Gives every account a permanent code such as AE-001 or IN-001
+function assignCodes() {
+  for (const a of db.accounts) {
+    if (a.code) continue;
+    const p = a.cur === 'AED' ? 'AE' : 'IN';
+    db.seq = db.seq || {};
+    db.seq[p] = (db.seq[p] || 0) + 1;
+    a.code = `${p}-${String(db.seq[p]).padStart(3, '0')}`;
+  }
+}
+
 function save() {
+  assignCodes();
   if (locked || !cloud) return say('Cloud data is not loaded, so nothing was saved.');
   cloud.set({ data: JSON.stringify(db) }).catch(e => say('Not saved: ' + e.message));
 }
@@ -94,6 +107,7 @@ const recent = list => `<section class="panel recent"><h2>Recent transactions</h
 }).join('') || '<p>No transactions yet.</p>'}</section>`;
 
 function render() {
+  assignCodes();
   const page = location.hash.slice(1) || 'dashboard';
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + page.split('-')[0]));
   const sorted = [...db.txns].sort((a, b) => b.date.localeCompare(a.date));
@@ -107,10 +121,12 @@ function render() {
       <div class="split">${chart('AED')}${chart('INR')}</div>${recent(sorted.slice(0, 5))}
       <h2>Details</h2><div class="split">${a.html}${i.html}</div>
       <h2>Repayments you need to make</h2>${table(['Lender', 'Due', 'Left'], upcoming.map(t => [esc(t.desc), esc(t.due), fmt(due(t), t.cur)]))}`;
+  } else if (page.startsWith('statement/')) {
+    html = statementPage(acc(page.slice(10)));
   } else if (page.startsWith('accounts')) {
     const only = page.split('-')[1];
-    html = '<h2>Accounts</h2>' + (only ? '<p><a href="#accounts">Show all accounts</a></p>' : '') + table(['Bank', 'Nickname', 'Type', 'Balance', 'Notes', ''],
-      db.accounts.filter(a => !only || a.cur === only).map(a => [esc(a.bank), esc(a.name), esc(a.type), fmt(balance(a), a.cur), esc(a.notes),
+    html = '<h2>Accounts</h2>' + (only ? '<p><a href="#accounts">Show all accounts</a></p>' : '') + table(['Code', 'Bank', 'Nickname', 'Type', 'Balance', 'Notes', ''],
+      db.accounts.filter(a => !only || a.cur === only).map(a => [esc(a.code), esc(a.bank), esc(a.name), esc(a.type), fmt(balance(a), a.cur), esc(a.notes),
         `<button data-stmt="${esc(a.id)}">Statement</button> <button data-editacc="${esc(a.id)}">Edit</button> <button data-delacc="${esc(a.id)}">Delete</button>`]));
   } else if (page === 'transactions') {
     html = '<h2>Transactions</h2><input id="search" placeholder="Search date, type, text or account" size="32"><div id="list">' + txTable(sorted) + '</div>';
@@ -130,7 +146,7 @@ function render() {
 // Forms: [name, label, type or options, optional]
 function openForm(kind, loan, old) {
   const accounts = db.accounts.filter(a => !loan || a.cur === loan.cur)
-    .map(a => [a.id, `${a.name} (${a.cur})`]);
+    .map(a => [a.id, `${a.code} ${a.name} (${a.cur})`]);
   if (kind !== 'account' && !accounts.length) return say('Add a matching account first.');
   const date = ['date', 'Date', 'date'], amount = ['amount', 'Amount'], from = ['acc', 'Account', accounts];
   const fields = kind === 'account' ? [['bank', 'Bank name (or Cash)'], ['name', 'Nickname'],
@@ -222,23 +238,20 @@ function statement(a, from, to) {
   return { start, rows, end: bal };
 }
 
-function askStatement(a) {
-  $('#form').innerHTML = `<h2>Statement: ${esc(a.name)}</h2>
-    <label>From<input type="date" name="from" value="${today().slice(0, 8)}01" required></label>
-    <label>To<input type="date" name="to" value="${today()}" required></label>
-    <p id="err" role="alert"></p><button value="xlsx">Download Excel</button> <button value="pdf">Save as PDF</button>
-    <button type="button" id="cancel">Cancel</button>`;
-  $('#form').onsubmit = e => {
-    e.preventDefault();
-    const { from, to } = Object.fromEntries(new FormData(e.target));
-    if (from > to) { $('#err').textContent = 'The From date must be before the To date.'; return; }
-    const data = statement(a, from, to);
-    $('#dlg').close();
-    if (e.submitter.value === 'xlsx') downloadExcel(a, from, to, data).catch(err => say('Excel download failed: ' + err.message));
-    else printStatement(a, from, to, data);
-  };
-  $('#cancel').onclick = () => $('#dlg').close();
-  $('#dlg').showModal();
+function statementPage(a) {
+  const back = '<p><a href="#accounts">← Back to accounts</a></p>';
+  if (!a) return back + '<p>Account not found.</p>';
+  const { from, to } = range.from !== undefined ? range : (range = { from: today().slice(0, 8) + '01', to: today() });
+  const head = `${back}<h2>${esc(a.name)}</h2><p><b>${esc(a.code)}</b> · ${esc(a.bank)}, ${esc(a.type)}, ${a.cur}</p>
+    <p><label>From <input type="date" id="from" value="${esc(from)}"></label> <label>To <input type="date" id="to" value="${esc(to)}"></label></p>`;
+  if (!from || !to || from > to) return head + '<p>Choose a From date on or before the To date.</p>';
+  const data = statement(a, from, to);
+  const rows = [[esc(from), 'Opening balance', '', '', fmt(data.start, a.cur)],
+    ...data.rows.map(r => [esc(r.date), esc(r.desc), r.amt < 0 ? fmt(-r.amt, a.cur) : '', r.amt > 0 ? fmt(r.amt, a.cur) : '', fmt(r.bal, a.cur)]),
+    ['', '<b>Closing balance</b>', fmt(sum(data.rows.map(r => r.amt < 0 ? -r.amt : 0)), a.cur),
+      fmt(sum(data.rows.map(r => r.amt > 0 ? r.amt : 0)), a.cur), `<b>${fmt(data.end, a.cur)}</b>`]];
+  return head + `<p><button data-export="pdf">Save as PDF</button> <button data-export="xlsx">Download Excel</button></p>` +
+    table(['Date', 'Description', 'Debit', 'Credit', 'Balance'], rows);
 }
 
 async function downloadExcel(a, from, to, data) {
@@ -255,7 +268,7 @@ async function downloadExcel(a, from, to, data) {
   };
   title('KPT ENTERPRISES', 18);
   title('Statement of Account', 13);
-  title(`Bank: ${a.bank}    Account: ${a.name} (${a.type})`, 11);
+  title(`Code: ${a.code}    Bank: ${a.bank}    Account: ${a.name} (${a.type})`, 11);
   title(`Currency: ${a.cur}    Period: ${from} to ${to}    Generated: ${today()}`, 11);
   ws.addRow([]);
   const line = (values, style) => {
@@ -298,7 +311,7 @@ function printStatement(a, from, to, data) {
   const line = (cells, cls = '') => `<tr class="${cls}">${cells.map((c, i) => `<td class="${i > 2 ? 'num' : ''}">${c}</td>`).join('')}</tr>`;
   box.innerHTML = `<header><div><img src="icon.svg" width="44" height="44" alt=""><b>KPT ENTERPRISES</b></div>
       <p><b>Statement of Account</b><br>${esc(from)} to ${esc(to)}</p></header>
-    <div class="info"><p>Bank: <b>${esc(a.bank)}</b><br>Account: <b>${esc(a.name)} (${esc(a.type)})</b></p>
+    <div class="info"><p>Code: <b>${esc(a.code)}</b><br>Bank: <b>${esc(a.bank)}</b><br>Account: <b>${esc(a.name)} (${esc(a.type)})</b></p>
       <p>Currency: <b>${a.cur}</b><br>Generated: ${today()}</p></div>
     <div class="totals">${[['Opening balance', data.start], ['Total debit', debit], ['Total credit', credit], ['Closing balance', data.end]]
       .map(([k, v]) => `<p>${k}<b>${num(v)}</b></p>`).join('')}</div>
@@ -365,7 +378,13 @@ document.addEventListener('click', e => {
     if (!confirm('Delete this account?')) return;
     db.accounts = db.accounts.filter(a => a.id !== b.dataset.delacc); save(); render();
   }
-  if (b.dataset.stmt) askStatement(acc(b.dataset.stmt));
+  if (b.dataset.stmt) { range = {}; location.hash = 'statement/' + b.dataset.stmt; }
+  if (b.dataset.export) {
+    const a = acc(location.hash.slice(11)), { from, to } = range;
+    const data = statement(a, from, to);
+    if (b.dataset.export === 'pdf') printStatement(a, from, to, data);
+    else downloadExcel(a, from, to, data).catch(err => say('Excel download failed: ' + err.message));
+  }
   if (b.id === 'theme') document.documentElement.classList.toggle('dark');
   if (b.id === 'backup') {
     const link = document.createElement('a');
@@ -380,6 +399,7 @@ document.addEventListener('input', e => {
   }
 });
 document.addEventListener('change', async e => {
+  if (e.target.id === 'from' || e.target.id === 'to') { range[e.target.id] = e.target.value; render(); }
   try {
     if (e.target.id === 'rate') {
       if (e.target.value) convert(100, e.target.value, 'AED');
